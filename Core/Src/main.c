@@ -114,78 +114,50 @@ void StartDefaultTask(void const * argument);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-static uint8_t Usb_Conectado(void)
-{
-	return (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED) ? 1u : 0u;
-}
-
-static void Usb_Enviar(const char *d, uint16_t n)
-{
-	if (!Usb_Conectado()) return;
-
-	uint32_t t0 = HAL_GetTick();
-	while (CDC_Transmit_FS((uint8_t *)d, n) == USBD_BUSY && (HAL_GetTick() - t0) < 20)
-	{
-		vTaskDelay(1);
-	}
-}
-
-
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-	static uint32_t t_pausa   = (uint32_t)(0u - DEBOUNCE_MS);
-	static uint32_t t_usb     = (uint32_t)(0u - DEBOUNCE_MS);
+	static uint32_t ultimo_pausa = 0;
+	static uint32_t ultimo_usb = 0;
 
-	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+	BaseType_t despertar = pdFALSE;
 	uint32_t ahora = HAL_GetTick();
 
-	if (GPIO_Pin == Pulsador_Pausa_Pin)
-	{
-		if ((uint32_t)(ahora - t_pausa) >= DEBOUNCE_MS)
-		{
-			t_pausa = ahora;
+	// El anti-rebote ignora cualquier pulsacion que llegue a menos de DEBOUNCE_MS de la anterior.
 
-			if (estado_captura == ACTIVO)
-			{
-				estado_captura = PAUSA;
-			}
-			else
-			{
-				estado_captura = ACTIVO;
-				if (Semaphore_Reanudar != NULL)
-				{
-					xSemaphoreGiveFromISR(Semaphore_Reanudar, &xHigherPriorityTaskWoken); // libero semaforo para pausar y reanudar
-				}
-			}
+	// Pausa: alterna entre PLAY y PAUSA Para los modos USB y LOCAL.
+	if (GPIO_Pin == Pulsador_Pausa_Pin && (ahora - ultimo_pausa) > DEBOUNCE_MS)
+	{
+		ultimo_pausa = ahora;
+
+		if (estado_captura == ACTIVO)
+		{
+			estado_captura = PAUSA;
+		}
+		else
+		{
+			estado_captura = ACTIVO;
+			xSemaphoreGiveFromISR(Semaphore_Reanudar, &despertar);   // Con esto reactivo a Task_ADC
 		}
 	}
 
-	if (GPIO_Pin == Pulsador_USB_Pin)
+	// USB: alterna entre modo LOCAL y modo USB
+	if (GPIO_Pin == Pulsador_USB_Pin && (ahora - ultimo_usb) > DEBOUNCE_MS)
 	{
-		if ((uint32_t)(ahora - t_usb) >= DEBOUNCE_MS)
-		{
-			t_usb = ahora;
+		ultimo_usb = ahora;
 
-			if (modo_operacion == LOCAL)
-			{
-				modo_operacion = USB;
-				if (Semaphore_USB != NULL)
-				{
-					xSemaphoreGiveFromISR(Semaphore_USB, &xHigherPriorityTaskWoken);     // libero semaforo para cambiar al modo usb
-				}
-			}
-			else
-			{
-				modo_operacion = LOCAL;
-				if (Semaphore_Local != NULL)
-				{
-					xSemaphoreGiveFromISR(Semaphore_Local, &xHigherPriorityTaskWoken);   // libero semaforo para cambiar al modo local
-				}
-			}
+		if (modo_operacion == LOCAL)
+		{
+			modo_operacion = USB;
+			xSemaphoreGiveFromISR(Semaphore_USB, &despertar);        // Cambio a modo USB.
+		}
+		else
+		{
+			modo_operacion = LOCAL;
+			xSemaphoreGiveFromISR(Semaphore_Local, &despertar);      // Cambio a modo LOCAL.
 		}
 	}
 
-	portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+	portYIELD_FROM_ISR(despertar);
 }
 
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
@@ -348,7 +320,7 @@ void Task_Display (void * pvParameter)
 				X   = sumX / cnt;
 				Mag = sqrtf(R * R + X * X);
 				Fase_deg = atan2f(X, R) * (180.0f / PI);
-				L_mH     = X / (float)(2.0 * PI * F0) * 20000.0f;
+				L_mH     = X / (float)(2.0 * PI * F0) * 1000.0f;
 
 				sumR = 0.0f; sumX = 0.0f; cnt = 0;
 
@@ -455,64 +427,91 @@ void Task_Display (void * pvParameter)
 	}
 }
 
+
+// Devuelve 1 si la PC ya reconocio la placa (cable puesto y driver cargado)
+uint8_t Usb_Conectado(void)
+{
+	return (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED);
+}
+
+// Manda un texto a la PC. Si el USB esta ocupado reintento hasta 20 veces (1 ms entre cada una)
+// y si no se pudo, descarto la linea para no frenar la medicion
+// Con esta funcion mando el texto para armar las columnas con python.
+void Usb_Enviar(const char *texto, uint16_t largo)
+{
+	uint8_t intentos = 0;
+
+	if (!Usb_Conectado()) return;
+
+	while (CDC_Transmit_FS((uint8_t *)texto, largo) == USBD_BUSY && intentos < 20)
+	{
+		vTaskDelay(1);
+		intentos++;
+	}
+}
+
+// Con el promedio de R y X arma la fila CSV (R, X, Z, fase, L) y la manda a la PC
+void Usb_Enviar_Medicion(float R, float X)
+{
+	char linea[64];
+
+	float Mag  = sqrtf(R * R + X * X);
+	float Fase = atan2f(X, R) * (180.0f / PI);
+	float L    = X / (float)(2.0 * PI * F0) * 1000.0f; // calculo la inductancia de la bobina calibrandola para una frecuencia de 20kHz
+
+	uint32_t n = Fmt_Linea_USB(linea, R, X, Mag, Fase, L);
+	Usb_Enviar(linea, n);
+}
+
+
 void Task_USB (void * pvParameter)
 {
 	impedancia Z;
-	char linea[64];            // buffer ASCII para armar cada fila CSV
-	float sumR = 0.0f, sumX = 0.0f;
-	uint32_t cnt = 0;
-	uint8_t enlace_ant = 0;    // recuerda si el host USB ya estaba enumerado en la iteración previa
-	float R;
-	float X;
-	float Mag;
-	float Fase;
-	float L;
+	float suma_R = 0.0f;
+	float suma_X = 0.0f;
+	uint32_t cuenta = 0;
+	uint8_t pc_conectada = 0;
 
 	while(1)
 	{
-		/* Reposo en modo LOCAL
-		 * La tarea permanece bloqueada sin consumir CPU hasta que el pulsador de USB
-		 * cambia modo_operacion a USB y libera Semaphore_USB desde la ISR. */
-		while (modo_operacion == LOCAL)
+		// En modo LOCAL no hay nada que hacer: duermo hasta que se pulse el boton USB
+		if (modo_operacion == LOCAL)
 		{
 			xSemaphoreTake(Semaphore_USB, portMAX_DELAY);
+
+			suma_R = 0.0f;
+			suma_X = 0.0f;
+			cuenta = 0;
+			pc_conectada = 0;
+			continue;
 		}
 
-		// Bucle activo de transmisión en modo USB
-		while (modo_operacion == USB)
+		// Cada vez que la PC se conecta le mando primero los nombres de las columnas
+		if (Usb_Conectado() && !pc_conectada)
 		{
-			// Detecta el flanco de conexión del host USB para enviar el encabezado CSV una sola vez
-			if (Usb_Conectado() && !enlace_ant)
-			{
-				const char *cab = "R_ohm,X_ohm,Z_ohm,Fase_deg,L_mH\r\n";
-				Usb_Enviar(cab, strlen(cab));
-			}
-			enlace_ant = Usb_Conectado();
+			const char *encabezado = "R_ohm,X_ohm,Z_ohm,Fase_deg,L_mH\r\n";
+			Usb_Enviar(encabezado, strlen(encabezado));
+		}
+		pc_conectada = Usb_Conectado();
 
-			/* Lee la última impedancia de su cola dedicada; el timeout de 100 ms permite
-			 * salir del bucle al volver a LOCAL aunque el sistema esté en PAUSA. */
-			if (xQueueReceive(ColaImpedancia_USB, &Z, pdMS_TO_TICKS(100)) == pdTRUE)
-			{
-				sumR += Z.R;
-				sumX += Z.X;
-				cnt++;
+		// Espero una medicion. El timeout es para poder volver a LOCAL aunque este en pausa
+		if (xQueueReceive(ColaImpedancia_USB, &Z, pdMS_TO_TICKS(100)) == pdFALSE)
+		{
+			continue;
+		}
 
-				/* Promedia N_PROM mediciones igual que el display, calcula los parámetros derivados
-				 * y transmite la fila formateada por USB CDC hacia la PC. */
-				if (cnt >= N_PROM)
-				{
-					R    = sumR / cnt;
-					X    = sumX / cnt;
-					Mag  = sqrtf(R * R + X * X);
-					Fase = atan2f(X, R) * (180.0f / PI);
-					L    = X / (float)(2.0 * PI * F0) * 20000.0f; // calculo la inductancia de la bobina calibrandola para una frecuencia de 20kHz
+		suma_R += Z.R;
+		suma_X += Z.X;
+		cuenta++;
 
-					sumR = 0.0f; sumX = 0.0f; cnt = 0;
+		// Igual que en el display: mando el promedio de N_PROM mediciones
+		if (cuenta >= N_PROM)
+		{
+			Usb_Enviar_Medicion(suma_R / cuenta, suma_X / cuenta);
 
-					uint32_t n = Fmt_Linea_USB(linea, R, X, Mag, Fase, L);
-					Usb_Enviar(linea, n);
-				}
-			}
+			suma_R = 0.0f;
+			suma_X = 0.0f;
+			cuenta = 0;
 		}
 	}
 }
