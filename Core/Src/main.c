@@ -347,8 +347,8 @@ void Task_Display (void * pvParameter)
 				R   = sumR / cnt;
 				X   = sumX / cnt;
 				Mag = sqrtf(R * R + X * X);
-				Fase_deg = atan2f(X, R) * (180.0f / 3.14159265f);
-				L_mH     = X / (float)(2.0 * PI * F0) * 1000.0f;
+				Fase_deg = atan2f(X, R) * (180.0f / PI);
+				L_mH     = X / (float)(2.0 * PI * F0) * 20000.0f;
 
 				sumR = 0.0f; sumX = 0.0f; cnt = 0;
 
@@ -504,8 +504,8 @@ void Task_USB (void * pvParameter)
 					R    = sumR / cnt;
 					X    = sumX / cnt;
 					Mag  = sqrtf(R * R + X * X);
-					Fase = atan2f(X, R) * (180.0f / 3.14159265f);
-					L    = X / (float)(2.0 * PI * F0) * 1000.0f;
+					Fase = atan2f(X, R) * (180.0f / PI);
+					L    = X / (float)(2.0 * PI * F0) * 20000.0f; // calculo la inductancia de la bobina calibrandola para una frecuencia de 20kHz
 
 					sumR = 0.0f; sumX = 0.0f; cnt = 0;
 
