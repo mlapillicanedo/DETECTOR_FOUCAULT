@@ -1,0 +1,12 @@
+../Core/Src/st7789.c:62:23:buscar_glifo	24	static
+../Core/Src/st7789.c:74:13:write_cmd	16	static
+../Core/Src/st7789.c:80:13:write_data	16	static
+../Core/Src/st7789.c:86:13:write_cmd_data	16	static
+../Core/Src/st7789.c:95:6:ST7789_Init	48	static
+../Core/Src/st7789.c:132:6:ST7789_SetWindow	32	static
+../Core/Src/st7789.c:145:6:ST7789_FillRect	40	static
+../Core/Src/st7789.c:173:6:ST7789_FillScreen	24	static
+../Core/Src/st7789.c:178:6:ST7789_DrawBitmap	296	static
+../Core/Src/st7789.c:201:6:ST7789_DrawChar	48	static
+../Core/Src/st7789.c:230:6:ST7789_DrawString	40	static
+../Core/Src/st7789.c:241:6:ST7789_DrawStringBig	56	static

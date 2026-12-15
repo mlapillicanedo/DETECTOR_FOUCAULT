@@ -1,0 +1,9 @@
+../Core/Src/funciones.c:5:12:Calculo_Impedancia	184	static
+../Core/Src/funciones.c:81:10:Fmt_Fijo	64	static
+../Core/Src/funciones.c:113:6:Pantalla_Linea	64	static
+../Core/Src/funciones.c:127:5:Plot_Y	32	static
+../Core/Src/funciones.c:136:13:Estado_Linea	48	static
+../Core/Src/funciones.c:148:6:Pantalla_Estado	16	static
+../Core/Src/funciones.c:156:6:Pantalla_USB_Estado	24	static
+../Core/Src/funciones.c:161:6:Pantalla_USB	24	static
+../Core/Src/funciones.c:173:10:Fmt_Linea_USB	40	static
